@@ -7,6 +7,8 @@ DATABASES = {
     "FalkorDB": RESULTS_DIR / "falkordb_results.csv",
     "CognoDB": RESULTS_DIR / "cognodb_results.csv",
     "Memgraph": RESULTS_DIR / "memgraph_results.csv",
+    "Neo4j": RESULTS_DIR / "neo4j_results.csv",
+    "Kuzu": RESULTS_DIR / "kuzu_results.csv",
 }
 
 OUTPUT_FILE = RESULTS_DIR / "comparison_table.csv"

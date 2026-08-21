@@ -1,26 +1,22 @@
 import csv
+import os
 import statistics
 import time
 from pathlib import Path
 
-import os
 from dotenv import load_dotenv
-from gqlalchemy import Memgraph
+from neo4j import GraphDatabase
 
+from benchmark_config import WARMUP_RUNS, MEASURED_RUNS, TEST_USER_ID
 from workloads import WORKLOADS
 
+
+load_dotenv(".env")
 load_dotenv("../.env")
 
-MEMGRAPH_HOST = os.getenv("MEMGRAPH_HOST")
-MEMGRAPH_PORT = int(os.getenv("MEMGRAPH_PORT", "7687"))
-MEMGRAPH_USERNAME = os.getenv("MEMGRAPH_USERNAME")
-MEMGRAPH_PASSWORD = os.getenv("MEMGRAPH_PASSWORD")
-
-
-TEST_USER_ID = 14149
-
-WARMUP_RUNS = 10
-MEASURED_RUNS = 100
+URI = os.getenv("MEMGRAPH_URI")
+USERNAME = os.getenv("MEMGRAPH_USERNAME")
+PASSWORD = os.getenv("MEMGRAPH_PASSWORD")
 
 OUTPUT_FILE = Path("results/memgraph_results.csv")
 
@@ -29,55 +25,52 @@ def percentile(values, p):
     values = sorted(values)
 
     if not values:
-        return 0
+        return None
 
     index = (len(values) - 1) * p
-
     lower = int(index)
     upper = min(lower + 1, len(values) - 1)
 
     if lower == upper:
         return values[lower]
 
-    return (
-        values[lower]
-        + (values[upper] - values[lower])
-        * (index - lower)
-    )
+    return values[lower] + (
+        values[upper] - values[lower]
+    ) * (index - lower)
 
 
-def run_query(query):
+def run_query(session, query):
     if "$user_id" in query:
-        parameters = {"user_id": TEST_USER_ID}
-    else:
-        parameters = {}
-
-    # Consume all results so latency includes query completion
-    list(
-        db.execute_and_fetch(
+        return session.run(
             query,
-            parameters
-        )
-    )
+            user_id=int(TEST_USER_ID)
+        ).consume()
+
+    return session.run(query).consume()
 
 
-def benchmark_query(name, query):
+def benchmark_query(session, name, query):
 
     print(f"Running: {name}")
 
-    # -----------------------------
+    # -------------------------
     # Warm-up
-    # -----------------------------
+    # -------------------------
 
-    for _ in range(WARMUP_RUNS):
+    for i in range(WARMUP_RUNS):
+
         try:
-            run_query(query)
-        except Exception as exc:
-            print(f"Warm-up error: {exc}")
+            run_query(session, query)
 
-    # -----------------------------
+        except Exception as exc:
+            print(
+                f"Warm-up error {i + 1}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+
+    # -------------------------
     # Measured runs
-    # -----------------------------
+    # -------------------------
 
     latencies = []
     errors = 0
@@ -87,7 +80,8 @@ def benchmark_query(name, query):
         start = time.perf_counter()
 
         try:
-            run_query(query)
+
+            run_query(session, query)
 
             elapsed_ms = (
                 time.perf_counter() - start
@@ -96,8 +90,13 @@ def benchmark_query(name, query):
             latencies.append(elapsed_ms)
 
         except Exception as exc:
+
             errors += 1
-            print(f"Error in {name}: {exc}")
+
+            print(
+                f"Error in {name}: "
+                f"{type(exc).__name__}: {exc}"
+            )
 
     if not latencies:
 
@@ -133,57 +132,78 @@ def benchmark_query(name, query):
             latencies
         ),
         "throughput_qps": (
-            len(latencies)
-            / total_seconds
+            len(latencies) /
+            total_seconds
         ),
     }
 
 
-# -----------------------------------
-# MAIN
-# -----------------------------------
+def main():
 
-db = Memgraph(
-    host=MEMGRAPH_HOST,
-    port=MEMGRAPH_PORT,
-    username=MEMGRAPH_USERNAME,
-    password=MEMGRAPH_PASSWORD,
-    encrypted=True,
-)
+    print("Connecting to Memgraph...")
 
-print("Connected to Memgraph!")
-print(f"Test user ID: {TEST_USER_ID}")
-print(f"Warm-up runs: {WARMUP_RUNS}")
-print(f"Measured runs: {MEASURED_RUNS}")
-print()
-
-results = []
-
-try:
-
-    for name, query in WORKLOADS.items():
-
-        result = benchmark_query(
-            name,
-            query
+    if not URI:
+        raise RuntimeError(
+            "MEMGRAPH_URI is missing from .env"
         )
 
-        results.append(result)
+    print(f"URI: {URI}")
 
-        if result["p50_ms"] is not None:
-            print(
-                f"  P50: {result['p50_ms']:.2f} ms | "
-                f"P95: {result['p95_ms']:.2f} ms | "
-                f"Avg: {result['avg_ms']:.2f} ms | "
-                f"QPS: {result['throughput_qps']:.2f} | "
-                f"Errors: {result['errors']}"
+    driver = GraphDatabase.driver(
+        URI,
+        auth=(
+            USERNAME,
+            PASSWORD
+        ) if USERNAME else None,
+    )
+
+    driver.verify_connectivity()
+
+    print("Connected to Memgraph!")
+    print(f"Test user ID: {TEST_USER_ID}")
+    print(f"Warm-up runs: {WARMUP_RUNS}")
+    print(f"Measured runs: {MEASURED_RUNS}")
+    print()
+
+    results = []
+
+    with driver.session() as session:
+
+        for name, query in WORKLOADS.items():
+
+            result = benchmark_query(
+                session,
+                name,
+                query
             )
 
-        print()
+            results.append(result)
 
-    # -----------------------------------
-    # SAVE RESULTS
-    # -----------------------------------
+            if result["p50_ms"] is not None:
+
+                print(
+                    f"  P50: "
+                    f"{result['p50_ms']:.2f} ms | "
+                    f"P95: "
+                    f"{result['p95_ms']:.2f} ms | "
+                    f"Avg: "
+                    f"{result['avg_ms']:.2f} ms | "
+                    f"QPS: "
+                    f"{result['throughput_qps']:.2f} | "
+                    f"Errors: "
+                    f"{result['errors']}"
+                )
+
+            else:
+
+                print(
+                    f"  FAILED | "
+                    f"Errors: {result['errors']}"
+                )
+
+            print()
+
+    driver.close()
 
     OUTPUT_FILE.parent.mkdir(
         parents=True,
@@ -214,8 +234,11 @@ try:
         writer.writeheader()
         writer.writerows(results)
 
-    print("Benchmark complete!")
+    print("================================")
+    print("MEMGRAPH BENCHMARK COMPLETE")
+    print("================================")
     print(f"Results saved to: {OUTPUT_FILE}")
 
-finally:
-    pass
+
+if __name__ == "__main__":
+    main()

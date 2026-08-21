@@ -13,7 +13,7 @@ from workloads import WORKLOADS
 # Paths
 # -----------------------------------
 
-DB_PATH = Path("../data/kuzu_db")
+DB_PATH = Path("data/kuzu_db")
 OUTPUT_FILE = Path("results/kuzu_results.csv")
 
 

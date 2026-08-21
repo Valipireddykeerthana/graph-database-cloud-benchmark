@@ -11,7 +11,9 @@ from benchmark_config import WARMUP_RUNS, MEASURED_RUNS, TEST_USER_ID
 from workloads import WORKLOADS
 
 
-load_dotenv("../.env")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
+
 
 HOST = os.getenv("FALKORDB_HOST")
 PORT = int(os.getenv("FALKORDB_PORT", "56910"))

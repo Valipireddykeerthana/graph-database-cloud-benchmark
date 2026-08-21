@@ -4,50 +4,51 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 
 
+# ============================================================
+# PATHS
+# ============================================================
+
 RESULTS_FILE = Path("results/comparison_table.csv")
 GRAPHS_DIR = Path("results/graphs")
 
 GRAPHS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-# --------------------------------------------------
-# LOAD COMPARISON DATA
-# --------------------------------------------------
+# ============================================================
+# DATABASES
+# ============================================================
 
-rows = []
-
-with open(
-    RESULTS_FILE,
-    "r",
-    newline="",
-    encoding="utf-8"
-) as file:
-
-    reader = csv.DictReader(file)
-
-    for row in reader:
-        rows.append(row)
-
-
-queries = [row["query"] for row in rows]
-
-databases = [
+DATABASES = [
     "FalkorDB",
     "CognoDB",
-    "Memgraph"
+    "Memgraph",
+    "Neo4j",
+    "Kuzu",
 ]
 
 
-# --------------------------------------------------
-# HELPER FUNCTION
-# --------------------------------------------------
+# ============================================================
+# LOAD RESULTS
+# ============================================================
 
-def get_values(metric):
+def load_results():
+    with open(
+        RESULTS_FILE,
+        "r",
+        newline="",
+        encoding="utf-8",
+    ) as file:
+        return list(csv.DictReader(file))
 
+
+# ============================================================
+# GET METRIC VALUES
+# ============================================================
+
+def get_values(rows, metric):
     values = {}
 
-    for database in databases:
-
+    for database in DATABASES:
         column = f"{database}_{metric}"
 
         values[database] = [
@@ -58,25 +59,37 @@ def get_values(metric):
     return values
 
 
+# ============================================================
+# CREATE COMPARISON GRAPH
+# ============================================================
+
 def create_comparison_graph(
+    rows,
     metric,
     ylabel,
     title,
-    filename
+    filename,
 ):
+    queries = [row["query"] for row in rows]
 
-    values = get_values(metric)
+    values = get_values(rows, metric)
 
     x = list(range(len(queries)))
 
-    width = 0.25
+    database_count = len(DATABASES)
 
-    plt.figure(figsize=(12, 7))
+    width = 0.15
 
-    for index, database in enumerate(databases):
+    plt.figure(figsize=(14, 8))
+
+    for index, database in enumerate(DATABASES):
+
+        offset = (
+            index - (database_count - 1) / 2
+        ) * width
 
         positions = [
-            i + (index - 1) * width
+            i + offset
             for i in x
         ]
 
@@ -84,86 +97,105 @@ def create_comparison_graph(
             positions,
             values[database],
             width=width,
-            label=database
+            label=database,
         )
 
     plt.xticks(
         x,
         queries,
-        rotation=20
+        rotation=20,
     )
 
-    plt.ylabel(ylabel)
     plt.xlabel("Workload")
+    plt.ylabel(ylabel)
     plt.title(title)
 
     plt.legend()
 
     plt.tight_layout()
 
-    output = GRAPHS_DIR / filename
+    output_file = GRAPHS_DIR / filename
 
     plt.savefig(
-        output,
+        output_file,
         dpi=300,
-        bbox_inches="tight"
+        bbox_inches="tight",
     )
 
     plt.close()
 
-    print(f"Created: {output}")
+    print(f"Created: {output_file}")
 
 
-# --------------------------------------------------
-# 1. P50 LATENCY
-# --------------------------------------------------
+# ============================================================
+# MAIN
+# ============================================================
 
-create_comparison_graph(
-    metric="P50_ms",
-    ylabel="P50 Latency (ms)",
-    title="P50 Latency Comparison",
-    filename="final_p50_latency_comparison.png"
-)
+def main():
+
+    rows = load_results()
+
+    print("Generating comparison graphs...")
+    print()
+
+    # --------------------------------------------------------
+    # P50 LATENCY
+    # --------------------------------------------------------
+
+    create_comparison_graph(
+        rows=rows,
+        metric="P50_ms",
+        ylabel="P50 Latency (ms)",
+        title="P50 Latency Comparison",
+        filename="final_p50_latency_comparison.png",
+    )
+
+    # --------------------------------------------------------
+    # P95 LATENCY
+    # --------------------------------------------------------
+
+    create_comparison_graph(
+        rows=rows,
+        metric="P95_ms",
+        ylabel="P95 Latency (ms)",
+        title="P95 Latency Comparison",
+        filename="final_p95_latency_comparison.png",
+    )
+
+    # --------------------------------------------------------
+    # AVERAGE LATENCY
+    # --------------------------------------------------------
+
+    create_comparison_graph(
+        rows=rows,
+        metric="Avg_ms",
+        ylabel="Average Latency (ms)",
+        title="Average Latency Comparison",
+        filename="final_average_latency_comparison.png",
+    )
+
+    # --------------------------------------------------------
+    # THROUGHPUT
+    # --------------------------------------------------------
+
+    create_comparison_graph(
+        rows=rows,
+        metric="QPS",
+        ylabel="Throughput (Queries per Second)",
+        title="Throughput Comparison",
+        filename="final_throughput_comparison.png",
+    )
+
+    print()
+    print("----------------------------------------")
+    print("All comparison graphs generated!")
+    print("----------------------------------------")
+    print(f"Location: {GRAPHS_DIR}")
 
 
-# --------------------------------------------------
-# 2. P95 LATENCY
-# --------------------------------------------------
+# ============================================================
+# ENTRY POINT
+# ============================================================
 
-create_comparison_graph(
-    metric="P95_ms",
-    ylabel="P95 Latency (ms)",
-    title="P95 Latency Comparison",
-    filename="final_p95_latency_comparison.png"
-)
-
-
-# --------------------------------------------------
-# 3. AVERAGE LATENCY
-# --------------------------------------------------
-
-create_comparison_graph(
-    metric="Avg_ms",
-    ylabel="Average Latency (ms)",
-    title="Average Latency Comparison",
-    filename="final_average_latency_comparison.png"
-)
-
-
-# --------------------------------------------------
-# 4. THROUGHPUT
-# --------------------------------------------------
-
-create_comparison_graph(
-    metric="QPS",
-    ylabel="Throughput (Queries per Second)",
-    title="Throughput Comparison",
-    filename="final_throughput_comparison.png"
-)
-
-
-print()
-print("--------------------------------")
-print("Final graphs generated!")
-print("--------------------------------")
-print(f"Location: {GRAPHS_DIR}")
+if __name__ == "__main__":
+    main()
